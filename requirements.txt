@@ -1,0 +1,10 @@
+numpy==2.5.4
+pyarrow==26.0.0
+matplotlib==3.11.2
+# the authors' SimpleRL-Zoo grader (vendor/dtgrader), which scores the Qwen2.5-7B replies
+math-verify==0.9.0
+latex2sympy2-extended==1.11.0
+antlr4-python3-runtime==4.13.2
+sympy==1.14.0
+regex==2026.11.24
+word2number==1.1

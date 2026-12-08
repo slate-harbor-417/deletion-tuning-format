@@ -1,0 +1,285 @@
+<!doctype html>
+<!-- Figure 4: pass@k per problem, base model vs. DT. make_figures.py fills in DATA, KS, KDE and KDE_UNIT. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pass@k per problem</title>
+<style>
+  /* palette: THEMES below (setTheme writes these variables); light defaults for the first paint */
+  :root { --ink: #1d1d1f; --mid: #6e6e73; --rule: #d2d2d7; --acc: #0071e3; --bg: #ffffff; --dot: .32;
+          color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }  /* = the parent's color-scheme, so the frame stays transparent */
+  html, body { margin: 0; background: transparent; color: var(--ink); overflow-x: hidden; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; font-size: 16px; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 8px 10px 10px; }
+  #panel, .control { max-width: 450px; margin-left: auto; margin-right: auto; }
+  /* room above the plot: the biggest corner pile's bands spill up to about 0.15 above y = 1; this keeps them below
+     the key */
+  #panel { margin-top: 30px; }
+  .seg { display: flex; justify-content: center; margin: 0 0 8px; }
+  .seg button { font: inherit; font-size: 15px; color: var(--mid); background: transparent; border: 1px solid var(--rule);
+                padding: 4px 14px; margin: 0; cursor: pointer; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; border-right: none; }
+  .seg button:last-child { border-radius: 0 6px 6px 0; }
+  .seg button[aria-pressed="true"] { color: var(--bg); background: var(--ink); border-color: var(--ink); }
+  .seg button:focus-visible, input[type=range]:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .stat { text-align: center; font-size: 16px; margin: 0 0 4px; font-variant-numeric: tabular-nums; line-height: 1.35; }
+  .stat .grp { white-space: nowrap; }
+  .num { font-variant-numeric: tabular-nums; }  /* all live values have two integer digits: fixed width */
+  .key { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0; font-size: 13.5px;
+         color: var(--mid); margin: 0 0 2px; }
+  .key i { display: inline-block; width: 14px; height: 10px; }
+  .key span { margin: 0 6px; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  svg text { font-family: inherit; fill: var(--mid); font-size: 13px; }
+  svg text.lab { fill: var(--ink); font-size: 14.5px; }
+  .note { text-align: center; font-size: 13.5px; color: var(--mid); margin: 8px 0 0; }
+  .dot { fill: var(--acc); fill-opacity: var(--dot); }
+  .dens { opacity: 0; }
+  .dens.on { opacity: 1; }
+  .cnts { opacity: 0; }
+  .cnts.on { opacity: 1; }
+  svg text.cnt { fill: var(--mid); font-size: 13px; font-variant-numeric: tabular-nums;
+                 paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }  /* halo over the shading */
+  .anim .dot { transition: transform 900ms cubic-bezier(.45, 0, .2, 1); }
+  .anim .dens, .anim .cnts { transition: opacity 900ms cubic-bezier(.45, 0, .2, 1); }
+  @media (prefers-reduced-motion: reduce) { .anim .dot, .anim .dens, .anim .cnts { transition: none; } }
+  /* slider row: the track spans the plot square (set in layout()); the label sits left of it, or above it when the
+     column is too narrow for that */
+  .control { position: relative; margin: 6px auto 0; }
+  .control label { font-size: 15px; padding-top: 2px; white-space: nowrap; display: block; }
+  .control:not(.stacked) label { position: absolute; top: 0; text-align: left; }
+  input[type=range] { width: 100%; margin: 0; accent-color: var(--acc); }
+  .ticks { position: relative; height: 18px; font-size: 13px; color: var(--mid); font-variant-numeric: tabular-nums; }
+  .ticks span { position: absolute; top: 2px; transform: translateX(-50%); }
+  .ticks span.on { color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <div class="seg" role="group" aria-label="How a reply is read">
+    <button type="button" id="r-stated" aria-pressed="true">forgiving scorer</button>
+    <button type="button" id="r-strict" aria-pressed="false">default scorer</button>
+  </div>
+  <div class="stat" id="stat" aria-live="polite"><span class="grp">pass@<i>k</i>:</span> <span class="grp">base model <span class="num" id="sb"></span></span> <span class="grp"><span id="sdot">·</span> <span id="sdtl">Deletion Tuning</span> <span class="num" id="sd"></span></span></div>
+  <div class="key" id="key" aria-hidden="true"></div>
+  <div id="panel"></div>
+  <div class="control">
+    <label for="k" id="klab">Tries per problem: <span class="num" id="kv"></span></label>
+    <div class="slider">
+      <input id="k" type="range" min="0" max="7" step="1" value="3">
+      <div class="ticks" id="ticks" aria-hidden="true"></div>
+    </div>
+  </div>
+  <div class="note" id="note"></div>
+</div>
+<script>
+"use strict";
+const h = new URLSearchParams(location.hash.slice(1));
+// correct samples per problem: [GSM8K test index, samples n, base default, base forgiving, DT default, DT forgiving]
+const DATA = /*DATA*/[];
+const KS = /*KS*/[];
+const KDE = /*KDE*/{};     // "reading|k": six band paths (light to dark), coordinates in 1 / U of the axes
+const U = /*KDE_UNIT*/1;
+const START = {reading: "stated", k: 8};  // opening state
+// palettes: bands from near the background to slate blue (hue near the dots, low saturation; light: lighter to darker,
+// dark: darker to lighter); axes, ticks and diagonal in one grey beyond every band shade (drawn above the bands); dark =
+// the site's dark theme (background #1c1c1d), text >= 4.5:1 and marks >= 3:1 on it
+const THEMES = {"light": {"bg": "#ffffff", "ink": "#1d1d1f", "mid": "#6e6e73", "rule": "#d2d2d7", "acc": "#0071e3",
+                          "axis": "#9a9aa0", "dot": 0.32,
+                          "shades": ["#edf1f7", "#dde5f0", "#cad6e7", "#b5c5dc", "#9eb2cf", "#879fc2"]},
+                "dark": {"bg": "#1c1c1d", "ink": "#e8e8e8", "mid": "#a1a1a6", "rule": "#424246", "acc": "#3b9bff",
+                         "axis": "#7c7c82", "dot": 0.42,
+                         "shades": ["#23272d", "#283039", "#2e3a48", "#354559", "#3d526c", "#466081"]}};
+const READINGS = {strict: {col: [2, 4]}, stated: {col: [3, 5]}};  // default and forgiving scorer
+const X0 = 62, X1 = 372, Y0 = 314, Y1 = 4, NS = "http://www.w3.org/2000/svg";
+const PAD = 0.04;  // the axes run from -0.04 to 1.04
+const sx = v => X0 + (v + PAD) / (1 + 2 * PAD) * (X1 - X0), sy = v => Y0 - (v + PAD) / (1 + 2 * PAD) * (Y0 - Y1);
+
+function passk(n, c, k) {  // 1 - C(n - c, k) / C(n, k): chance that k of the n samples include a correct one
+  if (n - c < k) return 1;
+  let p = 1;
+  for (let i = 0; i < k; i++) p *= (n - c - i) / (n - i);
+  return 1 - p;
+}
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const a in attrs) e.setAttribute(a, attrs[a]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+const key = document.getElementById("key");
+key.innerHTML = "<span>fewer</span>" + THEMES.light.shades.map(() => "<i></i>").join("") + "<span>more problems</span>";
+
+// viewBox centred on the plot square (x = 0..1), so the square sits on the page centre under the toggle and the live
+// line; the y tick labels and title hang into the left margin (overflow visible)
+const VX = (X0 + X1) / 2 - 190;
+const svg = el("svg", {viewBox: `${VX} 0 380 364`, role: "img",
+                       "aria-label": "One dot per GSM8K test problem: the base model's chance of solving it within k tries (x) against Deletion Tuning's (y), over shading for how many problems lie nearby"},
+               document.getElementById("panel"));
+const a = (X1 - X0) / (1 + 2 * PAD) / U, e = (Y0 - Y1) / (1 + 2 * PAD) / U;  // data thousandths -> SVG units
+// the density bands may spill beyond the square, except over the text they would cover: the axis titles, the key, the
+// live line and the toggle each get a feathered hole in the bands' mask (placed in layout() from the rendered boxes)
+const defs = el("defs", {}, svg);
+const HOLE = 3, FEATHER = 2;  // screen px; the feather ramps over about 4 sigma = 8 px
+const MR = {x: VX - 80, y: -80, width: 540, height: 524};  // mask and filter region (SVG units)
+const mask = el("mask", {id: "spill", maskUnits: "userSpaceOnUse", ...MR}, defs);
+el("rect", {...MR, fill: "#fff"}, mask);
+const blur = el("filter", {id: "feather", filterUnits: "userSpaceOnUse", ...MR}, defs);
+const blurStd = el("feGaussianBlur", {stdDeviation: FEATHER}, blur);
+const holes = el("g", {filter: "url(#feather)"}, mask);
+const dg = el("g", {transform: `matrix(${a} 0 0 ${-e} ${sx(0)} ${sy(0)})`},
+              el("g", {mask: "url(#spill)"}, svg));
+const layers = {};
+for (const s in KDE) {
+  layers[s] = el("g", {class: "dens", "data-state": s}, dg);
+  KDE[s].forEach(d => el("path", {d, "fill-rule": "evenodd"}, layers[s]));  // fills: setTheme
+}
+// axes, ticks and diagonal (stroke: setTheme)
+el("line", {x1: sx(0), y1: sy(0), x2: sx(1), y2: sy(1), "stroke-width": 1}, svg);
+el("line", {x1: X0, y1: Y0, x2: X1, y2: Y0}, svg);
+el("line", {x1: X0, y1: Y0, x2: X0, y2: Y1}, svg);
+for (const v of [0, 0.5, 1]) {
+  const t = v === 0.5 ? ".5" : String(v);
+  el("line", {x1: sx(v), y1: Y0, x2: sx(v), y2: Y0 + 4}, svg);
+  el("line", {x1: X0 - 4, y1: sy(v), x2: X0, y2: sy(v)}, svg);
+  el("text", {x: sx(v), y: Y0 + 18, "text-anchor": "middle"}, svg).textContent = t;
+  el("text", {x: X0 - 8, y: sy(v) + 4, "text-anchor": "end"}, svg).textContent = t;
+}
+el("text", {x: (X0 + X1) / 2, y: Y0 + 42, "text-anchor": "middle", class: "lab", id: "xlab"}, svg).textContent =
+  "Base model";
+el("text", {x: 0, y: 0, "text-anchor": "middle", class: "lab", id: "ylab",
+            transform: `translate(${X0 - 36} ${(Y0 + Y1) / 2}) rotate(-90)`}, svg).textContent = "Deletion Tuning";
+document.getElementById("note").textContent =
+  `Each dot is one of the ${DATA.length.toLocaleString("en-US")} GSM8K test problems.`;
+const g = el("g", {}, svg);
+const dots = DATA.map(r => el("circle", {cx: 0, cy: 0, r: 1.9, class: "dot", "data-i": r[0]}, g));
+// k = n only (all dots on the corners): problems per corner, just inside each corner, numbers only
+const cg2 = el("g", {class: "cnts"}, svg), KN = KS[KS.length - 1];
+const CORNERS = {tl: [0, 1, "start"], tr: [1, 1, "end"], bl: [0, 0, "start"], br: [1, 0, "end"]};
+const cnt = {};
+for (const c in CORNERS) {
+  const [bx, dy, anchor] = CORNERS[c];
+  // beside the corner dot, on its level (clear of the diagonal, which leaves the corners at 45 degrees)
+  cnt[c] = el("text", {x: sx(bx ? 0.95 : 0.05), y: sy(dy) + 4.5, "text-anchor": anchor,
+                       class: "cnt", id: `cnt-${c}`}, cg2);
+}
+
+function setTheme(name) {  // colours only: no size or position depends on the palette
+  const T = THEMES[name], root = document.documentElement;
+  root.dataset.theme = name;
+  for (const v of ["bg", "ink", "mid", "rule", "acc", "dot"]) root.style.setProperty(`--${v}`, T[v]);
+  [...key.querySelectorAll("i")].forEach((e, j) => { e.style.background = T.shades[j]; });
+  for (const s in layers) [...layers[s].children].forEach((p, j) => p.setAttribute("fill", T.shades[j]));
+  svg.querySelectorAll("line").forEach(ln => ln.setAttribute("stroke", T.axis));
+}
+function pageTheme() {  // the embedding page's theme (al-folio: data-theme on <html>); light if none or unreadable
+  const f = h.get("theme");
+  if (f in THEMES) return f;
+  try {
+    if (window.parent !== window) return parent.document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  } catch (err) { /* cross-origin parent */ }
+  return "light";
+}
+setTheme(pageTheme());
+try {
+  if (window.parent !== window) {
+    new MutationObserver(() => setTheme(pageTheme()))
+      .observe(parent.document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+  }
+} catch (err) { /* cross-origin parent: keep the palette chosen at load */ }
+
+const ticks = document.getElementById("ticks");
+KS.forEach((k, j) => {  // centred under the thumb's stops (thumb about 16 px wide)
+  const s = document.createElement("span");
+  s.textContent = k;
+  s.style.left = `calc(8px + (100% - 16px) * ${j / (KS.length - 1)})`;
+  ticks.appendChild(s);
+});
+const slider = document.getElementById("k");
+slider.max = KS.length - 1;
+const btn = {strict: document.getElementById("r-strict"), stated: document.getElementById("r-stated")};
+const stat = document.getElementById("stat");
+const state = {reading: START.reading, ki: KS.indexOf(START.k)};
+const slot = {b: document.getElementById("sb"), d: document.getElementById("sd"), k: document.getElementById("kv")};
+// the slider label ends with k (1-3 digits): fix its width at the widest k, so the slider never moves
+slot.k.textContent = Math.max(...KS);
+const klab = document.getElementById("klab");
+klab.style.width = klab.getBoundingClientRect().width + "px";
+const control = document.querySelector(".control"), sliderBox = document.querySelector(".slider");
+function squareX() {  // page x of the plot square's left and right edge (data 0 and 1)
+  const r = svg.getBoundingClientRect(), s = r.width / 380;
+  return [r.left + (sx(0) - VX) * s, r.left + (sx(1) - VX) * s];
+}
+function placeHoles() {  // mask holes around the text the bands would cover (SVG units; screen px / scale)
+  const r = svg.getBoundingClientRect(), s = r.width / 380, inv = svg.getScreenCTM().inverse();
+  const pt = (x, y) => new DOMPoint(x, y).matrixTransform(inv);
+  // axis titles only: the tick labels sit on top of the bands with no hole
+  const boxes = [...svg.querySelectorAll(":scope > text.lab")].map(e => e.getBoundingClientRect());
+  const union = els => {
+    const bs = els.map(e => e.getBoundingClientRect());
+    return {left: Math.min(...bs.map(b => b.left)), right: Math.max(...bs.map(b => b.right)),
+            top: Math.min(...bs.map(b => b.top)), bottom: Math.max(...bs.map(b => b.bottom))};
+  };
+  // above the plot: the key, the live line and the toggle (their visible parts, not their full rows); a big corner
+  // pile's spill reaches up to them
+  boxes.push(union([...key.children]), union([...stat.querySelectorAll(".grp")]), union(Object.values(btn)));
+  const grow = HOLE + 2 * FEATHER;  // the blur's 50 % line sits 2 sigma outside the padded box: inside it is opaque black
+  holes.replaceChildren();
+  blurStd.setAttribute("stdDeviation", FEATHER / s);
+  for (const b of boxes) {
+    const p0 = pt(b.left - grow, b.top - grow), p1 = pt(b.right + grow, b.bottom + grow);
+    el("rect", {x: p0.x, y: p0.y, width: p1.x - p0.x, height: p1.y - p0.y, rx: grow / s, fill: "#000"}, holes);
+  }
+}
+function layout() {  // slider track = the square's x range; label left of it if it fits on the page, else above it
+  placeHoles();
+  const c = control.getBoundingClientRect(), [l, rr] = squareX(), gap = 12, w = klab.getBoundingClientRect().width;
+  sliderBox.style.marginLeft = (l - c.left) + "px";
+  sliderBox.style.width = (rr - l) + "px";
+  const stacked = l - gap - w < 2;
+  control.classList.toggle("stacked", stacked);
+  klab.style.marginLeft = stacked ? (l - c.left) + "px" : "";
+  klab.style.left = stacked ? "" : (l - c.left - gap - w) + "px";
+}
+layout();
+window.addEventListener("resize", layout);
+
+function update() {
+  const k = KS[state.ki], [bc, dc] = READINGS[state.reading].col;
+  let sb = 0, sd = 0;
+  DATA.forEach((r, i) => {
+    const b = passk(r[1], r[bc], k), d = passk(r[1], r[dc], k);
+    sb += b; sd += d;
+    dots[i].style.transform = `translate(${sx(b)}px, ${sy(d)}px)`;
+  });
+  for (const s in layers) layers[s].classList.toggle("on", s === `${state.reading}|${k}`);
+  const nc = {tl: 0, tr: 0, bl: 0, br: 0};  // at k = n: solved in some try or never
+  DATA.forEach(r => { nc[(passk(r[1], r[dc], KN) === 1 ? "t" : "b") + (passk(r[1], r[bc], KN) === 1 ? "r" : "l")]++; });
+  for (const c in cnt) cnt[c].textContent = nc[c].toLocaleString("en-US");
+  cg2.classList.toggle("on", k === KN);
+  const mb = 100 * sb / DATA.length, md = 100 * sd / DATA.length;
+  // three unbreakable groups (a narrow screen wraps between them)
+  slot.k.textContent = k;
+  slot.b.textContent = `${mb.toFixed(1)}%`;
+  slot.d.textContent = `${md.toFixed(1)}%`;
+  for (const r in btn) btn[r].setAttribute("aria-pressed", String(r === state.reading));
+  slider.value = state.ki;
+  slider.setAttribute("aria-valuetext", `${k} ${k === 1 ? "try" : "tries"}`);
+  [...ticks.children].forEach((s, j) => s.classList.toggle("on", j === state.ki));
+}
+
+for (const r in btn) btn[r].addEventListener("click", () => { state.reading = r; update(); });
+slider.addEventListener("input", () => { state.ki = +slider.value; update(); });
+
+if (KS.indexOf(+h.get("k")) >= 0) state.ki = KS.indexOf(+h.get("k"));
+if (h.get("r") in READINGS) state.reading = h.get("r");
+update();
+placeHoles();  // again, now that the live line holds its numbers (their width is the same in every state)
+void document.body.offsetWidth;  // style flush: the first positions and layer are set without a transition
+document.body.classList.add("anim");
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+figures/
+generated/
+__pycache__/
+.venv/
+.venv-gpu/
+simpleRL-reason/

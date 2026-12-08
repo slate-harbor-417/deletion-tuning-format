@@ -1,0 +1,12 @@
+vllm==0.33.0
+torch==2.14.0
+transformers==5.20.2
+huggingface-hub==2.4.0
+safetensors==0.8.0
+zstandard==0.25.0
+numpy==2.3.5
+pyarrow==26.0.1
+# the parser of the Qwen2.5-7B evaluation items (vendor/dtgrader)
+regex==2026.11.24
+word2number==1.1
+sympy==1.14.0
